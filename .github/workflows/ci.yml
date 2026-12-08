@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - name: Typecheck Worker
+        working-directory: worker
+        run: npm install --no-audit --no-fund && npm run typecheck
+
+      - name: Cek sintaks frontend statis
+        run: |
+          node --input-type=module --check < web/asset-library.js
+          node --input-type=module --check < web/app.js
+          node --input-type=module --check < web/code-rules.js
+          node --input-type=module --check < web/code-check.js
