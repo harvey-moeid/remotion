@@ -41,7 +41,7 @@ jobs:
           [ "$missing" = 0 ] || exit 1
           if [ -z "$ACCESS_CODE" ]; then echo '::warning::Secret ACCESS_CODE belum diisi: template Kode kustom dinonaktifkan'; fi
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
 
@@ -90,7 +90,7 @@ jobs:
           done
           [ "$missing" = 0 ] || exit 1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
 
