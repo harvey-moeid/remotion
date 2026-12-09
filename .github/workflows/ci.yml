@@ -28,6 +28,11 @@ jobs:
         working-directory: worker
         run: npm install --no-audit --no-fund && npm run typecheck
 
+      # remotion/ tidak punya script typecheck, jadi tsc dipanggil langsung
+      - name: Typecheck Remotion
+        working-directory: remotion
+        run: npm install --no-audit --no-fund && npx tsc --noEmit
+
       - name: Cek sintaks frontend statis
         run: |
           node --input-type=module --check < web/asset-library.js
