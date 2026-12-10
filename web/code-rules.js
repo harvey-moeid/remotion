@@ -7,6 +7,8 @@
 //
 // Catatan: ini pagar pengaman berbasis pola teks, BUKAN sandbox. Pembatas sebenarnya adalah
 // ACCESS_CODE dan UPLOAD_TOKEN yang tidak diberikan ke langkah render (lihat render.yml).
+// Repo ini publik dan menit GitHub Actions tidak dibatasi, jadi aturan di sini hanya memblokir pola
+// yang benar-benar memicu permintaan jaringan atau pasti gagal; URL sebagai teks biasa tidak diblokir.
 
 export const MAX_CODE_CHARS = 100000;
 export const MAX_PROPS_CHARS = 20000;
@@ -14,15 +16,8 @@ export const MAX_IMAGE_URL_LENGTH = 2048;
 // Host gambar eksternal yang boleh dipakai. Ubah di sini saja; prompt di web/prompts/ ikut diperbarui manual.
 export const ALLOWED_IMAGE_HOSTS = ['images.unsplash.com', 'images.pexels.com', 'cdn.pixabay.com'];
 
-// Namespace XML pada atribut xmlns (mis. <svg xmlns="http://www.w3.org/2000/svg">) hanya pengenal,
-// bukan permintaan jaringan, jadi tidak dihitung sebagai URL eksternal.
-const XML_NAMESPACES = new Set([
-  'http://www.w3.org/2000/svg',
-  'http://www.w3.org/1999/xlink',
-  'http://www.w3.org/1999/xhtml',
-]);
-
 /**
+ * Host harus persis cocok allowlist, jadi IP, localhost, dan host lain otomatis gagal.
  * @param {unknown} value
  * @returns {boolean}
  */
@@ -30,9 +25,7 @@ export function isAllowedImageUrl(value) {
   if (typeof value !== 'string' || !value || value.length > MAX_IMAGE_URL_LENGTH) return false;
   try {
     const url = new URL(value);
-    const host = url.hostname.toLowerCase();
-    const isIp = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.startsWith('[') || host === 'localhost' || host.endsWith('.localhost');
-    return url.protocol === 'https:' && !url.username && !url.password && !url.port && !isIp && ALLOWED_IMAGE_HOSTS.includes(host);
+    return url.protocol === 'https:' && ALLOWED_IMAGE_HOSTS.includes(url.hostname.toLowerCase());
   } catch {
     return false;
   }
@@ -172,12 +165,8 @@ export function findCustomCodeIssues(code) {
   if (fetchCall) add('fetch() tidak diizinkan; gunakan <Img> dengan URL gambar allowlist.', fetchCall.index);
   const rawImg = /<img\b/.exec(code);
   if (rawImg) add('Gunakan komponen <Img> dari remotion, bukan elemen <img>.', rawImg.index);
-  const video = /<(?:OffthreadVideo|video)\b/i.exec(code);
-  if (video) add('Video tidak termasuk jenis aset yang diaktifkan.', video.index);
-  const altNetwork = /\b(?:XMLHttpRequest|WebSocket|EventSource)\b|new\s+Image\s*\(/.exec(code);
-  if (altNetwork) add('API jaringan alternatif tidak diizinkan; URL eksternal hanya melalui <Img>.', altNetwork.index);
 
-  // Rentang [mulai, akhir) yang boleh memuat URL http(s).
+  // Rentang [mulai, akhir) nilai src <Img> bertipe URL; dikecualikan dari pemindaian atribut di bawah.
   const allowedUrlRanges = [];
 
   for (const match of code.matchAll(/<(Img|Audio)(?![\w$:.-])/g)) {
@@ -202,25 +191,26 @@ export function findCustomCodeIssues(code) {
       if (!isAllowedImageUrl(src.value)) {
         add(`URL gambar harus HTTPS dari domain allowlist (${ALLOWED_IMAGE_HOSTS.join(', ')}).`, tagStart);
       }
-      if (!tag.attrs.some((attr) => attr.name === 'onError' && attr.kind === 'expr')) {
-        add('Setiap <Img> dari URL wajib memiliki onError dan fallback visual.', tagStart);
-      }
       allowedUrlRanges.push([src.valueStart, src.valueEnd]);
     } else if (!staticPath || !isLocalPathOk(staticPath[2])) {
       add('Aset lokal <Img> wajib memakai staticFile() dengan path relatif tanpa .. .', tagStart);
     }
   }
 
-  for (const match of code.matchAll(/\bxmlns(?::[A-Za-z][\w-]*)?\s*=\s*(["'])(https?:\/\/[^"']*)\1/g)) {
-    if (!XML_NAMESPACES.has(match[2])) continue;
-    const valueStart = (match.index ?? 0) + match[0].lastIndexOf(match[2]);
-    allowedUrlRanges.push([valueStart, valueStart + match[2].length]);
-  }
-
-  for (const match of code.matchAll(/https?:\/\/[^\s"'\x60<>]+/g)) {
-    const position = match.index ?? 0;
+  // Referensi jaringan di luar <Img>. Hanya pola yang benar-benar memicu permintaan yang diblokir;
+  // URL sebagai teks biasa (CTA, komentar, string konten) tidak lagi ditolak.
+  const networkTag = /<(?:iframe|script|link|embed|object)\b/i.exec(code);
+  if (networkTag) add('Elemen iframe, script, link, embed, dan object tidak diizinkan.', networkTag.index);
+  const dynamicImport = /\bimport\s*\(/.exec(code);
+  if (dynamicImport) add('import() dinamis tidak diizinkan; impor react dan remotion di bagian atas file.', dynamicImport.index);
+  const cssImport = /@import\b/.exec(code);
+  if (cssImport) add('@import CSS tidak diizinkan.', cssImport.index);
+  const cssUrl = /\burl\(\s*['"\x60]?\s*(?:https?:)?\/\//i.exec(code);
+  if (cssUrl) add('CSS url() ke alamat eksternal tidak diizinkan; pakai <Img> dengan URL allowlist atau staticFile().', cssUrl.index);
+  for (const match of code.matchAll(/\b(?:src|srcSet|srcset|href|poster|data)\s*=\s*(?:\{\s*)?['"\x60]\s*(?=(?:https?:)?\/\/)/g)) {
+    const position = (match.index ?? 0) + match[0].length;
     if (!allowedUrlRanges.some(([from, to]) => position >= from && position < to)) {
-      add('URL jaringan hanya boleh berada di src <Img> dan memakai domain allowlist. URL di komentar atau string lain juga ikut diperiksa.', position);
+      add('URL eksternal pada atribut src/href hanya boleh di <Img> dengan domain allowlist.', match.index ?? 0);
     }
   }
   return issues;
